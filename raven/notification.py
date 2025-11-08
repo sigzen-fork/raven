@@ -1,15 +1,21 @@
 import json
+import os
+import re
+import requests
 from urllib.parse import urlparse
 
 import frappe
 from frappe.frappeclient import FrappeClient
 from frappe.utils import get_datetime, get_system_timezone
 from pytz import timezone, utc
+from google.oauth2 import service_account
+import google.auth.transport.requests
 
 from raven.utils import get_channel_members
 
 
 def send_notification_for_message(message):
+	print("666666666666666666666666666666666666",message)
 	"""
 	Send a push notification for a message.
 
@@ -132,7 +138,7 @@ def send_push_notification_via_raven_cloud(message, raven_settings):
 			"creation": get_milliseconds_since_epoch(message.creation),
 			"image": image if image else "",
 		}
-
+		print("777777777777777777777777777777777777",data)
 		if replied_users:
 			messages.append(
 				{
@@ -144,6 +150,7 @@ def send_push_notification_via_raven_cloud(message, raven_settings):
 					"image": image,
 				}
 			)
+		print("888888888888888888888888888888888888",messages)
 
 		if mentioned_users:
 			messages.append(
@@ -156,7 +163,7 @@ def send_push_notification_via_raven_cloud(message, raven_settings):
 					"image": image,
 				}
 			)
-
+		print("999999999999999999999999999999999999",messages)
 		if final_users:
 			messages.append(
 				{
@@ -168,31 +175,139 @@ def send_push_notification_via_raven_cloud(message, raven_settings):
 					"image": image,
 				}
 			)
-
+		print("101010101010101010101010101010101010",messages)
 		make_post_call_for_notification(messages, raven_settings)
 
 	except Exception as e:
 		frappe.log_error(title="Raven Cloud Push Notification Error")
 
 
+def get_access_token(json_keyfile_path):
+	"""
+	Get access token from Firebase service account credentials
+	"""
+	print("333",json_keyfile_path)
+	credentials = service_account.Credentials.from_service_account_file(
+		json_keyfile_path, scopes=["https://www.googleapis.com/auth/firebase.messaging"]
+	)
+	request = google.auth.transport.requests.Request()
+	credentials.refresh(request)
+	return credentials.token
+
+
+def convert_message(message):
+	"""
+	Remove HTML elements from string
+	"""
+	if not message:
+		return message
+	CLEANR = re.compile('<.*?>')
+	cleanmessage = re.sub(CLEANR, "", message)
+	return cleanmessage
+
+
+def push_notification_to_device(device_token, title, body, data, firebase_url, access_token):
+	"""
+	Send push notification to a single device via Firebase Cloud Messaging
+	"""
+	# Clean HTML from title and body
+	if title:
+		title = convert_message(title)
+	if body:
+		body = convert_message(body)
+
+	# Prepare the FCM message body
+	fcm_body = {
+		"message": {
+			"token": device_token,
+			"notification": {
+				"body": body,
+				"title": title
+			},
+			"data": {str(k): str(v) for k, v in data.items()} if data else {}
+		}
+	}
+	print("121212121212121212121212121212121212",fcm_body)
+	headers = {
+		'Authorization': 'Bearer ' + access_token,
+		"Content-Type": "application/json; UTF-8"
+	}
+
+	# Send the request to FCM
+	response = requests.post(url=firebase_url, data=json.dumps(fcm_body), headers=headers)
+	return response
+
+
 def make_post_call_for_notification(messages, raven_settings):
 	"""
-	Make a post call to the push notification server to send the notification
+	Make a post call to Firebase to send push notifications
 	"""
+	print("111111111111111111111111111111111111",messages)
+	
+	# Get Firebase settings from SFA Settings (as per user's code)
+	# try:
+	firebase_url = frappe.db.get_value("Firebase Settings", "Firebase Settings", "firebase_url")
+	file_name = frappe.db.get_value("Firebase Settings", "Firebase Settings", "file_name")
+	print("11",firebase_url,file_name)
+	# except Exception:
+		# frappe.log_error("Failed to get Firebase settings from Firebase Settings")
+		# return
 
-	client = FrappeClient(
-		url=raven_settings.push_notification_server_url,
-		api_key=raven_settings.push_notification_api_key,
-		api_secret=raven_settings.get_password("push_notification_api_secret"),
-	)
+	if not firebase_url or not file_name:
+		print("131313131313131313131313131313131313",firebase_url,file_name)
+		frappe.log_error("Firebase URL or file name not configured in Firebase Settings")
+		return
 
-	client.post_api(
-		"raven_cloud.api.notification.send_to_users",
-		params={
-			"messages": json.dumps(messages),
-			"site_name": urlparse(frappe.utils.get_url()).hostname,
-		},
-	)
+	# Get the absolute path of the current file
+	current_file_path = os.path.abspath(__file__)
+	current_dir = os.path.dirname(current_file_path)
+	
+	# Construct the path to the JSON file
+	json_file_path = os.path.join(current_dir, '..', file_name)
+	json_keyfile_path = os.path.abspath(json_file_path)
+	
+	# Get the access token
+	# try:
+	
+	access_token = get_access_token(json_keyfile_path)
+	print("222",access_token)
+	# # except Exception as e:
+	# 	frappe.log_error(f"Failed to get Firebase access token: {str(e)}")
+	# 	return
+
+	# Process each message group
+	for message_group in messages:
+		print("141414141414141414141414141414141414",message_group)
+		users = message_group.get("users", [])
+		notification = message_group.get("notification", {})
+		data = message_group.get("data", {})
+		
+		title = notification.get("title", "")
+		body = notification.get("body", "")
+		
+		# Get FCM tokens for all users in this group
+		for user_id in users:
+			# Get all FCM tokens for this user
+			fcm_tokens = frappe.db.get_all(
+				"Raven Push Token",
+				filters={"user": user_id},
+				fields=["fcm_token"]
+			)
+			
+			# Send notification to each device token
+			for token_data in fcm_tokens:
+				device_token = token_data.get("fcm_token")
+				if device_token:
+					push_notification_to_device(
+						device_token=device_token,
+						title=title,
+						body=body,
+						data=data,
+						firebase_url=firebase_url,
+						access_token=access_token
+					)
+					# except Exception as e:
+					# 	frappe.log_error(f"Failed to send push notification to user {user_id}: {str(e)}")
 
 
 # The below functions are used to send push notifications via the Frappe Push Notification Service

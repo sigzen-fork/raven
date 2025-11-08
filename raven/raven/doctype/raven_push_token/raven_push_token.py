@@ -40,8 +40,8 @@ class RavenPushToken(Document):
 				pass
 			except Exception:
 				frappe.log_error("Failed to subscribe to Frappe Cloud push notifications")
-		else:
-			add_token_to_raven_cloud(self.user, self.fcm_token)
+		# else:
+		# 	add_token_to_raven_cloud(self.user, self.fcm_token)
 
 	def on_trash(self):
 		"""
@@ -60,8 +60,8 @@ class RavenPushToken(Document):
 				pass
 			except Exception:
 				frappe.log_error("Failed to unsubscribe from Frappe Cloud push notifications")
-		else:
-			delete_token_from_raven_cloud(self.user, self.fcm_token)
+		# else:
+		# 	delete_token_from_raven_cloud(self.user, self.fcm_token)
 
 	def get_push_service(self) -> str:
 		"""

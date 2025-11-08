@@ -203,7 +203,7 @@ class RavenMessage(Document):
 
 		if self.message_type == "Text":
 			self.handle_ai_message()
-
+		print("111111111111111111111111111111")
 		self.send_push_notification()
 
 	def handle_ai_message(self):
@@ -389,6 +389,7 @@ class RavenMessage(Document):
 						pass
 
 	def send_push_notification(self):
+		print("222222222222222222222222222222")
 		# Send Push Notification for the following:
 		# 1. If the message is a direct message, send a push notification to the other user
 		# 2. If the message has mentions, send a push notification to the mentioned users if they belong to the channel
@@ -403,11 +404,14 @@ class RavenMessage(Document):
 			or frappe.flags.in_patch
 			or frappe.flags.in_import
 		):
+			print("333333333333333333333333333333")
 			return
 
 		if frappe.request and hasattr(frappe.request, "after_response"):
+			print("444444444444444444444444444444")
 			frappe.request.after_response.add(lambda: send_notification_for_message(self))
 		else:
+			print("555555555555555555555555555555")
 			send_notification_for_message(self)
 
 	def get_notification_message_content(self):
